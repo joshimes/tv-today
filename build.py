@@ -29,6 +29,12 @@ hide_words = [w.strip().lower() for w in raw_hide.split(",") if w.strip()]
 # 1-based index of the Outlook calendar in CAL_URLS (0 = disabled)
 OUTLOOK_CAL_INDEX = int(os.environ.get("OUTLOOK_CAL_INDEX", "1"))
 
+# Calendar owner labels and colors (index = 1-based position in CAL_URLS)
+CAL_OWNERS = {
+    1: ("Josh", "#4fc3f7"),   # blue
+    2: ("Jami", "#f48fb1"),   # coral/pink
+}
+
 if not cal_urls:
     # Allow local test mode: pass a file path as first arg
     if len(sys.argv) > 1:
@@ -100,11 +106,14 @@ def collect_events(start_date: datetime.date, end_date: datetime.date) -> list:
                 title = "Meeting"
             else:
                 title = sanitize_title(str(comp.get("SUMMARY", "No title")))
+            owner, color = CAL_OWNERS.get(cal_idx, ("", "#f0f0f0"))
             events.append({
                 "start":  ev_start,
                 "end":    ev_end,
                 "title":  title,
                 "allday": allday,
+                "owner":  owner,
+                "color":  color,
             })
     events.sort(key=lambda e: (e["start"], e["allday"]))
     return events
@@ -127,10 +136,14 @@ def event_html(ev: dict) -> str:
     else:
         time_str = f"{fmt_time(ev['start'])} – {fmt_time(ev['end'])}"
     title = ev["title"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    color = ev.get("color", "#f0f0f0")
+    owner = ev.get("owner", "")
+    owner_html = f'<span class="ev-owner" style="color:{color}">{owner}</span>' if owner else ""
     return f"""
       <li class="event">
         <span class="ev-time">{time_str}</span>
-        <span class="ev-title">{title}</span>
+        <span class="ev-title" style="color:{color}">{title}</span>
+        {owner_html}
       </li>"""
 
 
@@ -275,6 +288,14 @@ html = f"""<!DOCTYPE html>
   .today .ev-title {{
     font-size: 1.7rem;
     font-weight: 600;
+  }}
+  .ev-owner {{
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    align-self: center;
+    opacity: 0.9;
   }}
   .no-events {{
     color: var(--muted);
