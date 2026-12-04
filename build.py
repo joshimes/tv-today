@@ -160,7 +160,14 @@ grouped    = group_by_date(all_events, dates)
 build_ts = now_local.strftime("%b %-d, %Y %-I:%M %p %Z") if sys.platform != "win32" \
            else now_local.strftime("%b %d, %Y %I:%M %p %Z").replace(" 0", " ")
 
-day_labels = {today + datetime.timedelta(days=i): ("Today" if i==0 else "Tomorrow" if i==1 else (today + datetime.timedelta(days=i)).strftime("%A, %b %d")) for i in range(7)}
+def day_label(d):
+    if d == today:
+        return "Today"
+    if d == today + datetime.timedelta(days=1):
+        return "Tomorrow"
+    return d.strftime("%A, %b %d")
+
+day_labels = {d: day_label(d) for d in dates}
 
 sections_html = ""
 for i, d in enumerate(dates):
