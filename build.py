@@ -6,7 +6,6 @@ Reads ICS calendar URLs from CAL_URLS env var, produces dist/index.html.
 
 import os
 import sys
-import re
 import datetime
 import pathlib
 import urllib.request
@@ -36,7 +35,6 @@ CAL_OWNERS = {
 }
 
 if not cal_urls:
-    # Allow local test mode: pass a file path as first arg
     if len(sys.argv) > 1:
         cal_urls = [f"file://{sys.argv[1]}"]
     else:
@@ -54,12 +52,10 @@ def fetch_cal(url: str) -> bytes:
 
 
 def to_local_dt(val) -> datetime.datetime:
-    """Convert a date or datetime to a timezone-aware datetime in TZ."""
     if isinstance(val, datetime.datetime):
         if val.tzinfo is None:
             return val.replace(tzinfo=TZ)
         return val.astimezone(TZ)
-    # all-day: date only
     return datetime.datetime(val.year, val.month, val.day, tzinfo=TZ)
 
 
@@ -68,7 +64,6 @@ def is_all_day(val) -> bool:
 
 
 def sanitize_title(title: str) -> str:
-    """Return 'Busy' if title contains any hide word, else the title."""
     low = title.lower()
     for w in hide_words:
         if w in low:
@@ -77,7 +72,6 @@ def sanitize_title(title: str) -> str:
 
 
 def fmt_time(dt: datetime.datetime) -> str:
-    """Return '9:00 AM' style string."""
     return dt.strftime("%-I:%M %p").lstrip("0") if sys.platform != "win32" else dt.strftime("%I:%M %p").lstrip("0")
 
 
@@ -91,7 +85,6 @@ def collect_events(start_date: datetime.date, end_date: datetime.date) -> list:
             print(f"  WARNING: could not fetch calendar: {e}", file=sys.stderr)
             continue
         cal = Calendar.from_ical(data)
-        # expand between start_date and end_date (inclusive)
         dt_start = datetime.datetime(start_date.year, start_date.month, start_date.day, tzinfo=TZ)
         dt_end   = datetime.datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, tzinfo=TZ)
         for comp in recurring_ical_events.of(cal).between(dt_start, dt_end):
@@ -128,6 +121,10 @@ def group_by_date(events: list, dates: list) -> dict:
     return grouped
 
 
+def esc(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 # ── HTML helpers ─────────────────────────────────────────────────────────────
 
 def event_html(ev: dict) -> str:
@@ -135,7 +132,7 @@ def event_html(ev: dict) -> str:
         time_str = "All day"
     else:
         time_str = f"{fmt_time(ev['start'])} – {fmt_time(ev['end'])}"
-    title = ev["title"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    title = esc(ev["title"])
     color = ev.get("color", "#f0f0f0")
     owner = ev.get("owner", "")
     owner_html = f'<span class="ev-owner" style="color:{color}">{owner}</span>' if owner else ""
@@ -161,30 +158,68 @@ def day_section_html(label: str, events: list, is_today: bool) -> str:
   </section>"""
 
 
+def mini_day_html(d: datetime.date, events: list, is_today: bool) -> str:
+    if sys.platform != "win32":
+        label = d.strftime("%-m/%-d %a") if not is_today else "Today"
+    else:
+        label = d.strftime("%m/%d %a").lstrip("0") if not is_today else "Today"
+
+    if not events:
+        dots = '<span class="mini-none">—</span>'
+    else:
+        parts = []
+        for ev in events[:4]:  # cap at 4 per day to avoid overflow
+            color = ev.get("color", "#f0f0f0")
+            t = esc(ev["title"])
+            if ev["allday"]:
+                time_part = ""
+            else:
+                time_part = f'<span class="mini-time">{fmt_time(ev["start"])}</span> '
+            parts.append(f'<li style="color:{color}">{time_part}{t}</li>')
+        extra = len(events) - 4
+        if extra > 0:
+            parts.append(f'<li class="mini-more">+{extra} more</li>')
+        dots = f'<ul class="mini-list">{"".join(parts)}</ul>'
+
+    cls = "mini-day today" if is_today else "mini-day"
+    return f'<div class="{cls}"><span class="mini-label">{label}</span>{dots}</div>'
+
+
 # ── Build ─────────────────────────────────────────────────────────────────────
 
 now_local = datetime.datetime.now(tz=TZ)
 today = now_local.date()
-dates = [today + datetime.timedelta(days=i) for i in range(4)]
 
-all_events = collect_events(dates[0], dates[-1])
-grouped    = group_by_date(all_events, dates)
+# Left panel: today + 3 more days
+left_dates = [today + datetime.timedelta(days=i) for i in range(4)]
+# Right panel: next 10 days (days 4–13 from today)
+right_dates = [today + datetime.timedelta(days=i) for i in range(4, 14)]
+
+all_dates = left_dates + right_dates
+all_events = collect_events(all_dates[0], all_dates[-1])
+grouped = group_by_date(all_events, all_dates)
 
 build_ts = now_local.strftime("%b %-d, %Y %-I:%M %p %Z") if sys.platform != "win32" \
            else now_local.strftime("%b %d, %Y %I:%M %p %Z").replace(" 0", " ")
 
-day_labels = {
-    today:                                 "Today",
-    today + datetime.timedelta(days=1):    "Tomorrow",
-    today + datetime.timedelta(days=2):    (today + datetime.timedelta(days=2)).strftime("%A, %b %-d") if sys.platform != "win32" else (today + datetime.timedelta(days=2)).strftime("%A, %b %d"),
-    today + datetime.timedelta(days=3):    (today + datetime.timedelta(days=3)).strftime("%A, %b %-d") if sys.platform != "win32" else (today + datetime.timedelta(days=3)).strftime("%A, %b %d"),
-}
 
-sections_html = ""
-for i, d in enumerate(dates):
-    label  = day_labels[d]
-    is_tod = (i == 0)
-    sections_html += day_section_html(label, grouped[d], is_tod)
+def day_label(d: datetime.date) -> str:
+    if d == today:
+        return "Today"
+    if d == today + datetime.timedelta(days=1):
+        return "Tomorrow"
+    if sys.platform != "win32":
+        return d.strftime("%A, %b %-d")
+    return d.strftime("%A, %b %d")
+
+
+left_html = ""
+for i, d in enumerate(left_dates):
+    left_html += day_section_html(day_label(d), grouped[d], i == 0)
+
+right_html = ""
+for d in right_dates:
+    right_html += mini_day_html(d, grouped[d], False)
 
 today_str = today.strftime("%A, %B %-d, %Y") if sys.platform != "win32" \
             else today.strftime("%A, %B %d, %Y")
@@ -205,6 +240,7 @@ html = f"""<!DOCTYPE html>
     --muted: #9e9e9e;
     --today-border: #4fc3f7;
     --upcoming-border: #444;
+    --divider: #2a2a2a;
   }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
@@ -213,50 +249,63 @@ html = f"""<!DOCTYPE html>
     font-family: "Segoe UI", system-ui, sans-serif;
     font-size: 28px;
     line-height: 1.4;
-    min-height: 100vh;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
   }}
   header {{
-    padding: 32px 48px 16px;
+    padding: 24px 48px 14px;
     border-bottom: 2px solid #333;
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    flex-wrap: wrap;
+    flex-shrink: 0;
     gap: 8px;
   }}
   #date-display {{
-    font-size: 2.2rem;
+    font-size: 2rem;
     font-weight: 700;
     color: var(--accent);
     letter-spacing: 0.01em;
   }}
   #clock {{
-    font-size: 3.6rem;
+    font-size: 3.2rem;
     font-weight: 300;
     letter-spacing: 0.04em;
     min-width: 7ch;
     text-align: right;
   }}
-  main {{
-    padding: 24px 48px 24px;
+  .panels {{
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }}
+
+  /* ── Left panel: detail view ── */
+  .left-panel {{
+    flex: 0 0 58%;
+    padding: 20px 36px 16px 48px;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: 32px;
+    gap: 24px;
+    border-right: 2px solid var(--divider);
   }}
   .day-section {{
     border-left: 6px solid var(--upcoming-border);
-    padding-left: 24px;
+    padding-left: 20px;
   }}
   .day-section.today {{
     border-left-color: var(--today-border);
   }}
   .day-label {{
-    font-size: 1.5rem;
+    font-size: 1.3rem;
     font-weight: 600;
     color: var(--muted);
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    margin-bottom: 12px;
+    margin-bottom: 8px;
   }}
   .today .day-label {{
     color: var(--accent);
@@ -265,15 +314,15 @@ html = f"""<!DOCTYPE html>
     list-style: none;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 7px;
   }}
   .event {{
     display: flex;
-    gap: 32px;
+    gap: 24px;
     align-items: baseline;
   }}
   .ev-time {{
-    font-size: 1.1rem;
+    font-size: 1rem;
     color: var(--muted);
     white-space: nowrap;
     min-width: 11ch;
@@ -282,15 +331,15 @@ html = f"""<!DOCTYPE html>
     color: #aad4f5;
   }}
   .ev-title {{
-    font-size: 1.4rem;
+    font-size: 1.25rem;
     font-weight: 500;
   }}
   .today .ev-title {{
-    font-size: 1.7rem;
+    font-size: 1.5rem;
     font-weight: 600;
   }}
   .ev-owner {{
-    font-size: 0.85rem;
+    font-size: 0.75rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.06em;
@@ -300,14 +349,78 @@ html = f"""<!DOCTYPE html>
   .no-events {{
     color: var(--muted);
     font-style: italic;
-    font-size: 1.1rem;
+    font-size: 1rem;
   }}
+
+  /* ── Right panel: mini calendar ── */
+  .right-panel {{
+    flex: 1;
+    padding: 20px 32px 16px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow: hidden;
+  }}
+  .right-heading {{
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    margin-bottom: 10px;
+    flex-shrink: 0;
+  }}
+  .mini-day {{
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 5px 0;
+    border-bottom: 1px solid #1e1e1e;
+    flex-shrink: 0;
+  }}
+  .mini-day:last-child {{
+    border-bottom: none;
+  }}
+  .mini-label {{
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--muted);
+    white-space: nowrap;
+    min-width: 7ch;
+    flex-shrink: 0;
+  }}
+  .mini-list {{
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    font-size: 0.78rem;
+  }}
+  .mini-list li {{
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 22ch;
+  }}
+  .mini-time {{
+    color: var(--muted);
+    font-size: 0.72rem;
+  }}
+  .mini-none {{
+    color: #444;
+    font-size: 0.78rem;
+  }}
+  .mini-more {{
+    color: var(--muted);
+    font-size: 0.72rem;
+  }}
+
   footer {{
-    margin-top: auto;
-    padding: 16px 48px 24px;
-    font-size: 0.75rem;
-    color: #555;
-    border-top: 1px solid #222;
+    padding: 8px 48px 12px;
+    font-size: 0.65rem;
+    color: #444;
+    border-top: 1px solid #1e1e1e;
+    flex-shrink: 0;
   }}
 </style>
 </head>
@@ -316,9 +429,15 @@ html = f"""<!DOCTYPE html>
   <div id="date-display">{today_str}</div>
   <div id="clock"></div>
 </header>
-<main>
-{sections_html}
-</main>
+<div class="panels">
+  <div class="left-panel">
+{left_html}
+  </div>
+  <div class="right-panel">
+    <div class="right-heading">Coming up</div>
+{right_html}
+  </div>
+</div>
 <footer>Updated {build_ts}</footer>
 <script>
   (function() {{
@@ -328,7 +447,7 @@ html = f"""<!DOCTYPE html>
       var h = now.getHours() % 12 || 12;
       var m = now.getMinutes().toString().padStart(2, '0');
       var ampm = now.getHours() < 12 ? 'AM' : 'PM';
-      clock.textContent = h + ':' + m + ' ' + ampm;
+      clock.textContent = h + ':' + m + ' ' + ampm;
     }}
     tick();
     setInterval(tick, 10000);
@@ -339,4 +458,4 @@ html = f"""<!DOCTYPE html>
 
 out = DIST / "index.html"
 out.write_text(html, encoding="utf-8")
-print(f"Built {out} ({out.stat().st_size} bytes) — {len(all_events)} events across {len(dates)} days")
+print(f"Built {out} ({out.stat().st_size} bytes) — {len(all_events)} events across {len(all_dates)} days")
