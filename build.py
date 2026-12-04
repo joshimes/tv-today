@@ -198,9 +198,10 @@ while len(left_dates) < 4:
         left_dates.append(d)
     d += datetime.timedelta(days=1)
 
-# Right panel: next 10 weekdays after the left panel window
+# Right panel: remaining weekdays within 2 calendar weeks from today
+two_weeks_out = today + datetime.timedelta(days=14)
 right_dates = []
-while len(right_dates) < 10:
+while d <= two_weeks_out:
     if d.weekday() < 5:
         right_dates.append(d)
     d += datetime.timedelta(days=1)
