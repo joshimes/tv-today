@@ -165,7 +165,7 @@ def day_section_html(label: str, events: list, is_today: bool) -> str:
 
 now_local = datetime.datetime.now(tz=TZ)
 today = now_local.date()
-dates = [today + datetime.timedelta(days=i) for i in range(4)]
+dates = [today + datetime.timedelta(days=i) for i in range(7)]
 
 all_events = collect_events(dates[0], dates[-1])
 grouped    = group_by_date(all_events, dates)
@@ -173,12 +173,12 @@ grouped    = group_by_date(all_events, dates)
 build_ts = now_local.strftime("%b %-d, %Y %-I:%M %p %Z") if sys.platform != "win32" \
            else now_local.strftime("%b %d, %Y %I:%M %p %Z").replace(" 0", " ")
 
-day_labels = {
-    today:                                 "Today",
-    today + datetime.timedelta(days=1):    "Tomorrow",
-    today + datetime.timedelta(days=2):    (today + datetime.timedelta(days=2)).strftime("%A, %b %-d") if sys.platform != "win32" else (today + datetime.timedelta(days=2)).strftime("%A, %b %d"),
-    today + datetime.timedelta(days=3):    (today + datetime.timedelta(days=3)).strftime("%A, %b %-d") if sys.platform != "win32" else (today + datetime.timedelta(days=3)).strftime("%A, %b %d"),
-}
+def day_label(d):
+    if d == today: return "Today"
+    if d == today + datetime.timedelta(days=1): return "Tomorrow"
+    return d.strftime("%A, %b %d")
+
+day_labels = {d: day_label(d) for d in dates}
 
 sections_html = ""
 for i, d in enumerate(dates):
