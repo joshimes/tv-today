@@ -190,10 +190,20 @@ def mini_day_html(d: datetime.date, events: list, is_today: bool) -> str:
 now_local = datetime.datetime.now(tz=TZ)
 today = now_local.date()
 
-# Left panel: today + 3 more days
-left_dates = [today + datetime.timedelta(days=i) for i in range(4)]
-# Right panel: next 10 days (days 4–13 from today)
-right_dates = [today + datetime.timedelta(days=i) for i in range(4, 14)]
+# Left panel: today + next 3 weekdays
+left_dates = []
+d = today
+while len(left_dates) < 4:
+    if d.weekday() < 5:
+        left_dates.append(d)
+    d += datetime.timedelta(days=1)
+
+# Right panel: next 10 weekdays after the left panel window
+right_dates = []
+while len(right_dates) < 10:
+    if d.weekday() < 5:
+        right_dates.append(d)
+    d += datetime.timedelta(days=1)
 
 all_dates = left_dates + right_dates
 all_events = collect_events(all_dates[0], all_dates[-1])
