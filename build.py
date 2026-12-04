@@ -26,6 +26,9 @@ cal_urls = [u.strip() for u in raw_urls.splitlines() if u.strip()]
 raw_hide = os.environ.get("HIDE_WORDS", "")
 hide_words = [w.strip().lower() for w in raw_hide.split(",") if w.strip()]
 
+# 1-based index of the Outlook calendar in CAL_URLS (0 = disabled)
+OUTLOOK_CAL_INDEX = int(os.environ.get("OUTLOOK_CAL_INDEX", "1"))
+
 if not cal_urls:
     # Allow local test mode: pass a file path as first arg
     if len(sys.argv) > 1:
@@ -74,7 +77,8 @@ def fmt_time(dt: datetime.datetime) -> str:
 
 def collect_events(start_date: datetime.date, end_date: datetime.date) -> list:
     events = []
-    for url in cal_urls:
+    for cal_idx, url in enumerate(cal_urls, start=1):
+        is_outlook = (cal_idx == OUTLOOK_CAL_INDEX)
         try:
             data = fetch_cal(url)
         except Exception as e:
@@ -92,7 +96,10 @@ def collect_events(start_date: datetime.date, end_date: datetime.date) -> list:
             allday = is_all_day(raw_start)
             ev_start = to_local_dt(raw_start)
             ev_end   = to_local_dt(raw_end)
-            title = sanitize_title(str(comp.get("SUMMARY", "No title")))
+            if is_outlook:
+                title = "Meeting"
+            else:
+                title = sanitize_title(str(comp.get("SUMMARY", "No title")))
             events.append({
                 "start":  ev_start,
                 "end":    ev_end,
