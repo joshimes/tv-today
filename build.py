@@ -220,7 +220,8 @@ for i, d in enumerate(left_dates):
 right_html = ""
 for d in right_dates:
     jami_events = [e for e in grouped[d] if e.get("owner") == "Jami"]
-    right_html += mini_day_html(d, jami_events, False)
+    if jami_events:
+        right_html += mini_day_html(d, jami_events, False)
 
 today_str = today.strftime("%A, %B %-d, %Y") if sys.platform != "win32" \
             else today.strftime("%A, %B %d, %Y")
