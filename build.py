@@ -236,7 +236,6 @@ def weather_html(data: dict | None) -> str:
 GMAIL_CLIENT_ID     = os.environ.get("GMAIL_CLIENT_ID", "")
 GMAIL_CLIENT_SECRET = os.environ.get("GMAIL_CLIENT_SECRET", "")
 GMAIL_REFRESH_TOKEN = os.environ.get("GMAIL_REFRESH_TOKEN", "")
-AFTERSHIP_API_KEY   = os.environ.get("AFTERSHIP_API_KEY", "")
 
 # Map day names from Amazon emails to offsets from today
 _DAY_NAMES = ["monday","tuesday","wednesday","thursday","friday","saturday","sunday"]
@@ -320,49 +319,71 @@ def _detect_carrier(text: str) -> tuple[str, str] | None:
     return None
 
 
-def _aftership_status(slug: str, tracking_number: str) -> dict | None:
-    """Look up tracking status via AfterShip API. Returns dict with status info."""
-    if not AFTERSHIP_API_KEY:
-        return None
-    try:
-        url = f"https://api.aftership.com/v4/trackings/{slug}/{tracking_number}"
-        req = urllib.request.Request(
-            url,
-            headers={
-                "aftership-api-key": AFTERSHIP_API_KEY,
-                "Content-Type": "application/json",
-            },
-        )
-        resp = urllib.request.urlopen(req, timeout=10)
-        data = json.loads(resp.read())
-        t = data.get("data", {}).get("tracking", {})
-        return {
-            "status": t.get("tag", ""),           # e.g. InTransit, OutForDelivery, Delivered
-            "status_text": t.get("subtag_message") or t.get("tag", "").replace("_", " "),
-            "expected": t.get("expected_delivery"),
-        }
-    except Exception as e:
-        print(f"  WARNING: AfterShip lookup failed ({slug}/{tracking_number}): {e}", file=sys.stderr)
-        return None
-
-
-_TAG_LABEL = {
-    "Pending":          "Pending",
-    "InfoReceived":     "Info Received",
-    "InTransit":        "In Transit",
-    "OutForDelivery":   "Out for Delivery",
-    "AttemptFail":      "Delivery Attempted",
-    "Delivered":        "Delivered",
-    "AvailableForPickup": "Ready for Pickup",
-    "Exception":        "Exception",
-    "Expired":          "Expired",
+_USPS_TRACKING_URLS = {
+    "usps":  "https://tools.usps.com/tracking/{number}",
+    "ups":   "https://www.ups.com/track?tracknum={number}",
+    "fedex": "https://www.fedex.com/fedextrack/?trknbr={number}",
 }
+
+_DELIVERED_PHRASES = ["delivered", "package delivered"]
+
+def _playwright_status(carrier_slug: str, tracking_number: str) -> dict | None:
+    """Scrape carrier tracking page with a headless browser. Returns {status_text, delivered}."""
+    try:
+        from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+    except ImportError:
+        return None
+
+    url = _USPS_TRACKING_URLS.get(carrier_slug, "").format(number=tracking_number)
+    if not url:
+        return None
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            page.goto(url, wait_until="networkidle", timeout=30000)
+
+            status_text = "Tracking…"
+            if carrier_slug == "usps":
+                try:
+                    page.wait_for_selector('[class*="tb-step"]', timeout=15000)
+                    el = page.query_selector('[class*="tb-step"]')
+                    if el:
+                        raw = el.inner_text().strip()
+                        status_text = raw.split("\n")[0].strip() or "Tracking…"
+                except PWTimeout:
+                    pass
+            elif carrier_slug == "ups":
+                try:
+                    page.wait_for_selector('[data-testid="stacked-state-label"]', timeout=15000)
+                    el = page.query_selector('[data-testid="stacked-state-label"]')
+                    if el:
+                        status_text = el.inner_text().strip() or "Tracking…"
+                except PWTimeout:
+                    pass
+            elif carrier_slug == "fedex":
+                try:
+                    page.wait_for_selector('[class*="status-label"], [class*="shipment-status"]', timeout=15000)
+                    el = page.query_selector('[class*="status-label"], [class*="shipment-status"]')
+                    if el:
+                        status_text = el.inner_text().strip() or "Tracking…"
+                except PWTimeout:
+                    pass
+
+            browser.close()
+            delivered = any(p in status_text.lower() for p in _DELIVERED_PHRASES)
+            return {"status_text": status_text, "delivered": delivered}
+
+    except Exception as e:
+        print(f"  WARNING: Playwright tracking failed ({carrier_slug}/{tracking_number}): {e}", file=sys.stderr)
+        return None
+
 
 def _format_tracking_status(info: dict | None) -> str:
     if not info:
         return "Tracking…"
-    tag = info.get("status", "")
-    return _TAG_LABEL.get(tag, info.get("status_text", "Tracking…"))
+    return info.get("status_text", "Tracking…")
 
 
 def fetch_manual_trackings() -> list:
@@ -394,9 +415,9 @@ def fetch_manual_trackings() -> list:
                     continue
                 seen.add(tracking_number)
 
-                info = _aftership_status(carrier_slug, tracking_number)
+                info = _playwright_status(carrier_slug, tracking_number)
                 # Skip delivered packages
-                if info and info.get("status") == "Delivered":
+                if info and info.get("delivered"):
                     continue
 
                 carrier_label = {"usps": "USPS", "ups": "UPS", "fedex": "FedEx"}.get(carrier_slug, carrier_slug.upper())
