@@ -165,7 +165,7 @@ today = now_local.date()
 # Today + next 3 weekdays
 dates = []
 d = today
-while len(dates) < 4:
+while len(dates) < 3:
     if d.weekday() < 5:
         dates.append(d)
     d += datetime.timedelta(days=1)
