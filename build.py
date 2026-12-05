@@ -124,6 +124,115 @@ def esc(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+# ── Weather ───────────────────────────────────────────────────────────────────
+
+WEATHER_LAT = 39.65
+WEATHER_LON = -79.86
+
+WMO_LABELS = {
+    0: "Clear",
+    1: "Mostly Clear", 2: "Partly Cloudy", 3: "Overcast",
+    45: "Foggy", 48: "Icy Fog",
+    51: "Light Drizzle", 53: "Drizzle", 55: "Heavy Drizzle",
+    61: "Light Rain", 63: "Rain", 65: "Heavy Rain",
+    71: "Light Snow", 73: "Snow", 75: "Heavy Snow", 77: "Snow Grains",
+    80: "Showers", 81: "Rain Showers", 82: "Heavy Showers",
+    85: "Snow Showers", 86: "Heavy Snow Showers",
+    95: "Thunderstorm", 96: "Thunderstorm", 99: "Thunderstorm",
+}
+
+WMO_ICON = {
+    0: "☀️",
+    1: "🌤️", 2: "⛅", 3: "☁️",
+    45: "🌫️", 48: "🌫️",
+    51: "🌦️", 53: "🌦️", 55: "🌧️",
+    61: "🌧️", 63: "🌧️", 65: "🌧️",
+    71: "🌨️", 73: "🌨️", 75: "❄️", 77: "🌨️",
+    80: "🌦️", 81: "🌧️", 82: "🌧️",
+    85: "🌨️", 86: "❄️",
+    95: "⛈️", 96: "⛈️", 99: "⛈️",
+}
+
+
+def fetch_weather() -> dict | None:
+    url = (
+        f"https://api.open-meteo.com/v1/forecast"
+        f"?latitude={WEATHER_LAT}&longitude={WEATHER_LON}"
+        f"&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m"
+        f"&hourly=temperature_2m"
+        f"&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max"
+        f"&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch"
+        f"&timezone=America%2FNew_York&forecast_days=4"
+    )
+    try:
+        import json
+        req = urllib.request.Request(url, headers={"User-Agent": "tv-today-build/1.0"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+    except Exception as e:
+        print(f"  WARNING: weather fetch failed: {e}", file=sys.stderr)
+        return None
+
+
+def weather_html(data: dict | None) -> str:
+    if data is None:
+        return '<div class="wx-unavailable">Weather unavailable</div>'
+
+    cur = data["current"]
+    daily = data["daily"]
+
+    temp = round(cur["temperature_2m"])
+    feels = round(cur["apparent_temperature"])
+    code = cur.get("weather_code", 0)
+    wind = round(cur.get("wind_speed_10m", 0))
+    icon = WMO_ICON.get(code, "🌡️")
+    label = WMO_LABELS.get(code, "Unknown")
+
+    # Build noon-temp lookup from hourly data: "YYYY-MM-DDT12:00" -> temp
+    hourly = data.get("hourly", {})
+    noon_temps = {}
+    for ts, t in zip(hourly.get("time", []), hourly.get("temperature_2m", [])):
+        if ts.endswith("T12:00"):
+            noon_temps[ts[:10]] = round(t)
+
+    # Daily rows: today + next 2
+    day_rows = ""
+    for i in range(3):
+        d = datetime.date.fromisoformat(daily["time"][i])
+        if d == today:
+            dlabel = "Today"
+        elif d == today + datetime.timedelta(days=1):
+            dlabel = "Tomorrow"
+        else:
+            dlabel = d.strftime("%A")
+        hi = round(daily["temperature_2m_max"][i])
+        lo = round(daily["temperature_2m_min"][i])
+        noon = noon_temps.get(daily["time"][i])
+        noon_html = f'<span class="wx-noon">noon {noon}°</span>' if noon is not None else ""
+        dc = daily["weather_code"][i]
+        pop = daily.get("precipitation_probability_max", [None]*4)[i]
+        pop_html = f'<span class="wx-pop">{pop}%</span>' if pop is not None and pop >= 20 else ""
+        dicon = WMO_ICON.get(dc, "🌡️")
+        day_rows += f"""
+    <div class="wx-day">
+      <span class="wx-day-label">{dlabel}</span>
+      <span class="wx-day-icon">{dicon}</span>
+      <span class="wx-day-temps"><span class="wx-hi">{hi}°</span><span class="wx-lo">{lo}°</span></span>
+      {noon_html}
+      {pop_html}
+    </div>"""
+
+    return f"""
+  <div class="wx-current">
+    <div class="wx-icon-big">{icon}</div>
+    <div class="wx-temp-big">{temp}°<span class="wx-unit">F</span></div>
+    <div class="wx-desc">{label}</div>
+    <div class="wx-feels">Feels like {feels}° · Wind {wind} mph</div>
+  </div>
+  <div class="wx-forecast">{day_rows}
+  </div>"""
+
+
 # ── HTML helpers ─────────────────────────────────────────────────────────────
 
 def event_html(ev: dict) -> str:
@@ -172,6 +281,7 @@ while len(dates) < 3:
 
 all_events = collect_events(dates[0], dates[-1])
 grouped = group_by_date(all_events, dates)
+weather_data = fetch_weather()
 
 build_ts = now_local.strftime("%b %-d, %Y %-I:%M %p %Z") if sys.platform != "win32" \
            else now_local.strftime("%b %d, %Y %I:%M %p %Z").replace(" 0", " ")
@@ -190,6 +300,8 @@ def day_label(d: datetime.date) -> str:
 main_html = ""
 for i, d in enumerate(dates):
     main_html += day_section_html(day_label(d), grouped[d], i == 0)
+
+wx_html = weather_html(weather_data)
 
 today_str = today.strftime("%A, %B %-d, %Y") if sys.platform != "win32" \
             else today.strftime("%A, %B %d, %Y")
@@ -246,14 +358,87 @@ html = f"""<!DOCTYPE html>
     min-width: 7ch;
     text-align: right;
   }}
-  main {{
+  .panels {{
+    display: flex;
     flex: 1;
-    padding: 20px 48px 16px;
+    overflow: hidden;
+  }}
+  main {{
+    flex: 0 0 62%;
+    padding: 20px 36px 16px 48px;
     overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 24px;
+    border-right: 2px solid var(--divider);
   }}
+  .wx-panel {{
+    flex: 1;
+    padding: 24px 32px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    overflow: hidden;
+  }}
+  .wx-current {{
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--divider);
+  }}
+  .wx-icon-big {{ font-size: 3.5rem; line-height: 1; }}
+  .wx-temp-big {{
+    font-size: 3.8rem;
+    font-weight: 300;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }}
+  .wx-unit {{ font-size: 2rem; vertical-align: super; }}
+  .wx-desc {{
+    font-size: 1.3rem;
+    font-weight: 500;
+    color: var(--text);
+  }}
+  .wx-feels {{
+    font-size: 0.9rem;
+    color: var(--muted);
+  }}
+  .wx-forecast {{
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }}
+  .wx-day {{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 1rem;
+  }}
+  .wx-day-label {{
+    color: var(--muted);
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 0.85rem;
+    letter-spacing: 0.06em;
+    min-width: 7ch;
+  }}
+  .wx-day-icon {{ font-size: 1.3rem; }}
+  .wx-day-temps {{ display: flex; gap: 6px; align-items: baseline; }}
+  .wx-hi {{ font-weight: 600; color: var(--text); }}
+  .wx-lo {{ color: var(--muted); font-size: 0.9rem; }}
+  .wx-noon {{
+    font-size: 0.82rem;
+    color: #7ec8e3;
+    margin-left: 4px;
+  }}
+  .wx-pop {{
+    font-size: 0.82rem;
+    color: #90caf9;
+    margin-left: 4px;
+  }}
+  .wx-unavailable {{ color: var(--muted); font-style: italic; }}
   .day-section {{
     border-left: 6px solid var(--upcoming-border);
     padding-left: 20px;
@@ -328,9 +513,14 @@ html = f"""<!DOCTYPE html>
   <div id="date-display">{today_str}</div>
   <div id="clock"></div>
 </header>
-<main>
+<div class="panels">
+  <main>
 {main_html}
-</main>
+  </main>
+  <div class="wx-panel">
+{wx_html}
+  </div>
+</div>
 <footer>Updated {build_ts}</footer>
 <script>
   (function() {{
