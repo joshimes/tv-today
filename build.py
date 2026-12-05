@@ -393,7 +393,8 @@ def fetch_manual_trackings() -> list:
     try:
         token = _gmail_token()
         cutoff = int((datetime.datetime.now() - datetime.timedelta(days=14)).timestamp())
-        results = _gmail_get(f"messages?q=subject:track+after:{cutoff}&maxResults=20", token)
+        # Search broadly — carrier detection in the body will filter to actual tracking numbers
+        results = _gmail_get(f"messages?q=after:{cutoff}&maxResults=50", token)
         messages = results.get("messages", [])
 
         seen = set()
