@@ -2,7 +2,7 @@ name: Build and Deploy TV Dashboard
 
 on:
   schedule:
-    - cron: "7 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
