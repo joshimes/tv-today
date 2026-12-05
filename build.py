@@ -226,8 +226,8 @@ def weather_html(data: dict | None) -> str:
       <span class="wx-day-label">{dlabel}</span>
       <span class="wx-day-icon">{dicon}</span>
       <span class="wx-day-temps"><span class="wx-hi">{hi}°</span><span class="wx-lo">{lo}°</span></span>
-      {noon_html}
       {pop_html}
+      {noon_html}
     </div>"""
 
     return f"""
