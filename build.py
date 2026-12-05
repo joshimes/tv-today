@@ -232,6 +232,7 @@ def weather_html(data: dict | None) -> str:
 
     return f"""
   <div class="wx-current">
+    <div class="wx-now-label">Current Conditions</div>
     <div class="wx-icon-big">{icon}</div>
     <div class="wx-temp-big">{temp}°<span class="wx-unit">F</span></div>
     <div class="wx-desc">{label}</div>
@@ -395,6 +396,14 @@ html = f"""<!DOCTYPE html>
     gap: 4px;
     padding-bottom: 16px;
     border-bottom: 1px solid var(--divider);
+  }}
+  .wx-now-label {{
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    margin-bottom: 4px;
   }}
   .wx-icon-big {{ font-size: 3.5rem; line-height: 1; }}
   .wx-temp-big {{
