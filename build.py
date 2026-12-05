@@ -31,7 +31,6 @@ OUTLOOK_CAL_INDEX = int(os.environ.get("OUTLOOK_CAL_INDEX", "1"))
 # Calendar owner labels and colors (index = 1-based position in CAL_URLS)
 CAL_OWNERS = {
     1: ("Josh", "#4fc3f7"),   # blue
-    2: ("Jami", "#f48fb1"),   # coral/pink
 }
 
 if not cal_urls:
@@ -158,57 +157,21 @@ def day_section_html(label: str, events: list, is_today: bool) -> str:
   </section>"""
 
 
-def mini_day_html(d: datetime.date, events: list, is_today: bool) -> str:
-    if sys.platform != "win32":
-        label = d.strftime("%-m/%-d %a") if not is_today else "Today"
-    else:
-        label = d.strftime("%m/%d %a").lstrip("0") if not is_today else "Today"
-
-    if not events:
-        dots = '<span class="mini-none">—</span>'
-    else:
-        parts = []
-        for ev in events[:4]:  # cap at 4 per day to avoid overflow
-            color = ev.get("color", "#f0f0f0")
-            t = esc(ev["title"])
-            if ev["allday"]:
-                time_part = ""
-            else:
-                time_part = f'<span class="mini-time">{fmt_time(ev["start"])}</span> '
-            parts.append(f'<li style="color:{color}">{time_part}{t}</li>')
-        extra = len(events) - 4
-        if extra > 0:
-            parts.append(f'<li class="mini-more">+{extra} more</li>')
-        dots = f'<ul class="mini-list">{"".join(parts)}</ul>'
-
-    cls = "mini-day today" if is_today else "mini-day"
-    return f'<div class="{cls}"><span class="mini-label">{label}</span>{dots}</div>'
-
-
 # ── Build ─────────────────────────────────────────────────────────────────────
 
 now_local = datetime.datetime.now(tz=TZ)
 today = now_local.date()
 
-# Left panel: today + next 3 weekdays
-left_dates = []
+# Today + next 3 weekdays
+dates = []
 d = today
-while len(left_dates) < 4:
+while len(dates) < 4:
     if d.weekday() < 5:
-        left_dates.append(d)
+        dates.append(d)
     d += datetime.timedelta(days=1)
 
-# Right panel: remaining weekdays within 2 calendar weeks from today
-two_weeks_out = today + datetime.timedelta(days=14)
-right_dates = []
-while d <= two_weeks_out:
-    if d.weekday() < 5:
-        right_dates.append(d)
-    d += datetime.timedelta(days=1)
-
-all_dates = left_dates + right_dates
-all_events = collect_events(all_dates[0], all_dates[-1])
-grouped = group_by_date(all_events, all_dates)
+all_events = collect_events(dates[0], dates[-1])
+grouped = group_by_date(all_events, dates)
 
 build_ts = now_local.strftime("%b %-d, %Y %-I:%M %p %Z") if sys.platform != "win32" \
            else now_local.strftime("%b %d, %Y %I:%M %p %Z").replace(" 0", " ")
@@ -224,15 +187,9 @@ def day_label(d: datetime.date) -> str:
     return d.strftime("%A, %b %d")
 
 
-left_html = ""
-for i, d in enumerate(left_dates):
-    left_html += day_section_html(day_label(d), grouped[d], i == 0)
-
-right_html = ""
-for d in right_dates:
-    jami_events = [e for e in grouped[d] if e.get("owner") == "Jami"]
-    if jami_events:
-        right_html += mini_day_html(d, jami_events, False)
+main_html = ""
+for i, d in enumerate(dates):
+    main_html += day_section_html(day_label(d), grouped[d], i == 0)
 
 today_str = today.strftime("%A, %B %-d, %Y") if sys.platform != "win32" \
             else today.strftime("%A, %B %d, %Y")
@@ -260,7 +217,7 @@ html = f"""<!DOCTYPE html>
     background: var(--bg);
     color: var(--text);
     font-family: "Segoe UI", system-ui, sans-serif;
-    font-size: 28px;
+    font-size: 1.6vw;
     line-height: 1.4;
     height: 100vh;
     overflow: hidden;
@@ -289,21 +246,13 @@ html = f"""<!DOCTYPE html>
     min-width: 7ch;
     text-align: right;
   }}
-  .panels {{
-    display: flex;
+  main {{
     flex: 1;
-    overflow: hidden;
-  }}
-
-  /* ── Left panel: detail view ── */
-  .left-panel {{
-    flex: 0 0 58%;
-    padding: 20px 36px 16px 48px;
+    padding: 20px 48px 16px;
     overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 24px;
-    border-right: 2px solid var(--divider);
   }}
   .day-section {{
     border-left: 6px solid var(--upcoming-border);
@@ -365,69 +314,6 @@ html = f"""<!DOCTYPE html>
     font-size: 1rem;
   }}
 
-  /* ── Right panel: mini calendar ── */
-  .right-panel {{
-    flex: 1;
-    padding: 20px 32px 16px 32px;
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    overflow: hidden;
-  }}
-  .right-heading {{
-    font-size: 0.85rem;
-    font-weight: 700;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    margin-bottom: 10px;
-    flex-shrink: 0;
-  }}
-  .mini-day {{
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    padding: 5px 0;
-    border-bottom: 1px solid #1e1e1e;
-    flex-shrink: 0;
-  }}
-  .mini-day:last-child {{
-    border-bottom: none;
-  }}
-  .mini-label {{
-    font-size: 0.8rem;
-    font-weight: 700;
-    color: var(--muted);
-    white-space: nowrap;
-    min-width: 7ch;
-    flex-shrink: 0;
-  }}
-  .mini-list {{
-    list-style: none;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px 14px;
-    font-size: 0.78rem;
-  }}
-  .mini-list li {{
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 22ch;
-  }}
-  .mini-time {{
-    color: var(--muted);
-    font-size: 0.72rem;
-  }}
-  .mini-none {{
-    color: #444;
-    font-size: 0.78rem;
-  }}
-  .mini-more {{
-    color: var(--muted);
-    font-size: 0.72rem;
-  }}
-
   footer {{
     padding: 8px 48px 12px;
     font-size: 0.65rem;
@@ -442,15 +328,9 @@ html = f"""<!DOCTYPE html>
   <div id="date-display">{today_str}</div>
   <div id="clock"></div>
 </header>
-<div class="panels">
-  <div class="left-panel">
-{left_html}
-  </div>
-  <div class="right-panel">
-    <div class="right-heading">Coming up</div>
-{right_html}
-  </div>
-</div>
+<main>
+{main_html}
+</main>
 <footer>Updated {build_ts}</footer>
 <script>
   (function() {{
@@ -471,4 +351,4 @@ html = f"""<!DOCTYPE html>
 
 out = DIST / "index.html"
 out.write_text(html, encoding="utf-8")
-print(f"Built {out} ({out.stat().st_size} bytes) — {len(all_events)} events across {len(all_dates)} days")
+print(f"Built {out} ({out.stat().st_size} bytes) — {len(all_events)} events across {len(dates)} days")
