@@ -36,7 +36,9 @@ jobs:
       - name: Build dashboard
         env:
           CAL_URLS: ${{ secrets.CAL_URLS }}
-          HIDE_WORDS: ${{ secrets.HIDE_WORDS }}
+          GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
+          GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
+          GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
         run: python build.py
 
       - uses: actions/configure-pages@v5

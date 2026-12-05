@@ -9,6 +9,10 @@ import sys
 import datetime
 import pathlib
 import urllib.request
+import json
+import base64
+import re
+import urllib.parse
 from zoneinfo import ZoneInfo
 
 from icalendar import Calendar
@@ -227,6 +231,169 @@ def weather_html(data: dict | None) -> str:
   </div>"""
 
 
+# ── Deliveries ───────────────────────────────────────────────────────────────
+
+GMAIL_CLIENT_ID     = os.environ.get("GMAIL_CLIENT_ID", "")
+GMAIL_CLIENT_SECRET = os.environ.get("GMAIL_CLIENT_SECRET", "")
+GMAIL_REFRESH_TOKEN = os.environ.get("GMAIL_REFRESH_TOKEN", "")
+
+# Map day names from Amazon emails to offsets from today
+_DAY_NAMES = ["monday","tuesday","wednesday","thursday","friday","saturday","sunday"]
+
+def _arriving_date(text: str) -> datetime.date | None:
+    """Parse 'Arriving <Weekday>' or 'Arriving Today/Tomorrow' into a date."""
+    m = re.search(r'Arriving\s+(\w+)', text, re.IGNORECASE)
+    if not m:
+        return None
+    word = m.group(1).lower()
+    if word == "today":
+        return today
+    if word == "tomorrow":
+        return today + datetime.timedelta(days=1)
+    if word in _DAY_NAMES:
+        target_wd = _DAY_NAMES.index(word)
+        for delta in range(1, 8):
+            d = today + datetime.timedelta(days=delta)
+            if d.weekday() == target_wd:
+                return d
+    return None
+
+
+def _gmail_token() -> str:
+    data = urllib.parse.urlencode({
+        "client_id": GMAIL_CLIENT_ID,
+        "client_secret": GMAIL_CLIENT_SECRET,
+        "refresh_token": GMAIL_REFRESH_TOKEN,
+        "grant_type": "refresh_token",
+    }).encode()
+    resp = urllib.request.urlopen(
+        urllib.request.Request("https://oauth2.googleapis.com/token", data=data),
+        timeout=10,
+    )
+    return json.loads(resp.read())["access_token"]
+
+
+def _gmail_get(path: str, token: str):
+    req = urllib.request.Request(
+        f"https://gmail.googleapis.com/gmail/v1/users/me/{path}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    return json.loads(urllib.request.urlopen(req, timeout=10).read())
+
+
+def _decode_body(payload: dict) -> str:
+    def _part(p):
+        data = p.get("body", {}).get("data", "")
+        return base64.urlsafe_b64decode(data + "==").decode("utf-8", errors="ignore") if data else ""
+    text = _part(payload)
+    if text:
+        return text
+    for part in payload.get("parts", []):
+        if part.get("mimeType") == "text/plain":
+            t = _part(part)
+            if t:
+                return t
+        for sub in part.get("parts", []):
+            if sub.get("mimeType") == "text/plain":
+                t = _part(sub)
+                if t:
+                    return t
+    for part in payload.get("parts", []):
+        if "html" in part.get("mimeType", ""):
+            return _part(part)
+    return ""
+
+
+def fetch_deliveries() -> list:
+    """Return list of dicts: {name, arrive_date, arrive_label} for upcoming Amazon shipments."""
+    if not all([GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN]):
+        return []
+    try:
+        token = _gmail_token()
+        # Search for Amazon shipped emails in last 14 days
+        cutoff = int((datetime.datetime.now() - datetime.timedelta(days=14)).timestamp())
+        results = _gmail_get(f"messages?q=subject:shipped+after:{cutoff}&maxResults=20", token)
+        messages = results.get("messages", [])
+
+        seen_orders = set()
+        deliveries = []
+
+        for msg_ref in messages:
+            try:
+                full = _gmail_get(f"messages/{msg_ref['id']}?format=full", token)
+                headers = {h["name"]: h["value"] for h in full["payload"]["headers"]}
+                subject = headers.get("Subject", "")
+
+                # Only Amazon shipped emails (direct or forwarded)
+                if "shipped" not in subject.lower():
+                    continue
+
+                body = _decode_body(full["payload"])
+
+                # Extract order number to deduplicate
+                order_matches = re.findall(r'\d{3}-\d{7}-\d{7}', body)
+                order_id = order_matches[0] if order_matches else msg_ref['id']
+                if order_id in seen_orders:
+                    continue
+                seen_orders.add(order_id)
+
+                # Parse arrival date
+                arrive_date = _arriving_date(body)
+                if arrive_date is None:
+                    continue
+
+                # Only show deliveries arriving within 3 days
+                delta = (arrive_date - today).days
+                if delta < 0 or delta > 3:
+                    continue
+
+                # Extract recipient name: "Name - CITY, ST" pattern
+                name_match = re.search(r'^([A-Z][a-zA-Z]+)\s+-\s+[A-Z]', body, re.MULTILINE)
+                name = name_match.group(1) if name_match else "Package"
+
+                if arrive_date == today:
+                    arrive_label = "Today"
+                elif arrive_date == today + datetime.timedelta(days=1):
+                    arrive_label = "Tomorrow"
+                else:
+                    arrive_label = arrive_date.strftime("%A")
+
+                deliveries.append({
+                    "name": name,
+                    "arrive_date": arrive_date,
+                    "arrive_label": arrive_label,
+                })
+            except Exception as e:
+                print(f"  WARNING: skipping delivery email: {e}", file=sys.stderr)
+                continue
+
+        # Sort by arrival date
+        deliveries.sort(key=lambda d: d["arrive_date"])
+        return deliveries
+
+    except Exception as e:
+        print(f"  WARNING: deliveries fetch failed: {e}", file=sys.stderr)
+        return []
+
+
+def deliveries_html(deliveries: list) -> str:
+    if not deliveries:
+        return ""
+    rows = ""
+    for d in deliveries:
+        rows += f"""
+    <div class="pkg-row">
+      <span class="pkg-icon">📦</span>
+      <span class="pkg-name">{esc(d['name'])}</span>
+      <span class="pkg-sep">·</span>
+      <span class="pkg-arrive">Arriving {esc(d['arrive_label'])}</span>
+    </div>"""
+    return f"""
+  <div class="pkg-panel">
+    <div class="pkg-label">Deliveries</div>{rows}
+  </div>"""
+
+
 # ── HTML helpers ─────────────────────────────────────────────────────────────
 
 def event_html(ev: dict) -> str:
@@ -276,6 +443,7 @@ while len(dates) < 3:
 all_events = collect_events(dates[0], dates[-1])
 grouped = group_by_date(all_events, dates)
 weather_data = fetch_weather()
+deliveries = fetch_deliveries()
 
 build_ts = now_local.strftime("%b %-d, %Y %-I:%M %p %Z") if sys.platform != "win32" \
            else now_local.strftime("%b %d, %Y %I:%M %p %Z").replace(" 0", " ")
@@ -296,6 +464,7 @@ for i, d in enumerate(dates):
     main_html += day_section_html(day_label(d), grouped[d], i == 0)
 
 wx_html = weather_html(weather_data)
+pkg_html = deliveries_html(deliveries)
 
 today_str = today.strftime("%A, %B %-d, %Y") if sys.platform != "win32" \
             else today.strftime("%A, %B %d, %Y")
@@ -502,6 +671,33 @@ html = f"""<!DOCTYPE html>
     font-size: 1rem;
   }}
 
+  .pkg-panel {{
+    margin-top: 4px;
+    padding-top: 16px;
+    border-top: 1px solid var(--divider);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }}
+  .pkg-label {{
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }}
+  .pkg-row {{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 1rem;
+  }}
+  .pkg-icon {{ font-size: 1.1rem; }}
+  .pkg-name {{ font-weight: 600; color: var(--text); }}
+  .pkg-sep {{ color: #444; }}
+  .pkg-arrive {{ color: var(--muted); font-size: 0.95rem; }}
+
   footer {{
     padding: 8px 48px 12px;
     font-size: 0.65rem;
@@ -522,6 +718,7 @@ html = f"""<!DOCTYPE html>
   </main>
   <div class="wx-panel">
 {wx_html}
+{pkg_html}
   </div>
 </div>
 <footer>Updated {build_ts}</footer>
