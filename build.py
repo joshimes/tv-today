@@ -374,7 +374,7 @@ html = f"""<!DOCTYPE html>
     overflow: hidden;
   }}
   main {{
-    flex: 0 0 55%;
+    flex: 0 0 50%;
     padding: 20px 36px 16px 48px;
     overflow: hidden;
     display: flex;
