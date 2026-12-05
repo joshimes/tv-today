@@ -192,7 +192,7 @@ def weather_html(data: dict | None) -> str:
     hourly = data.get("hourly", {})
     noon_temps = {}
     for ts, t in zip(hourly.get("time", []), hourly.get("temperature_2m", [])):
-        if ts.endswith("T12:00"):
+        if ts.endswith("T11:00"):
             noon_temps[ts[:10]] = round(t)
 
     # Daily rows: today + next 2
@@ -208,7 +208,7 @@ def weather_html(data: dict | None) -> str:
         hi = round(daily["temperature_2m_max"][i])
         lo = round(daily["temperature_2m_min"][i])
         noon = noon_temps.get(daily["time"][i])
-        noon_html = f'<span class="wx-noon">noon {noon}°</span>' if noon is not None else ""
+        noon_html = f'<span class="wx-noon">11am {noon}°</span>' if noon is not None else ""
         dc = daily["weather_code"][i]
         pop = daily.get("precipitation_probability_max", [None]*4)[i]
         pop_html = f'<span class="wx-pop">{pop}%</span>' if pop is not None and pop >= 20 else ""
