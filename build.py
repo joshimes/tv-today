@@ -840,53 +840,6 @@ html = f"""<!DOCTYPE html>
     font-size: 1rem;
   }}
 
-  .slide {{
-    display: none;
-    flex-direction: column;
-    height: 100vh;
-    overflow: hidden;
-  }}
-  .slide.active {{
-    display: flex;
-  }}
-  .delivery-slide {{
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    padding: 40px 80px;
-    overflow: hidden;
-  }}
-  .pkg-panel {{
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    width: 100%;
-    max-width: 900px;
-  }}
-  .pkg-label {{
-    font-size: 1rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.12em;
-    color: var(--muted);
-    margin-bottom: 8px;
-  }}
-  .pkg-row {{
-    display: flex;
-    align-items: center;
-    gap: 20px;
-    font-size: 2.4rem;
-    padding: 16px 24px;
-    background: var(--surface);
-    border-radius: 12px;
-    border-left: 6px solid var(--accent);
-  }}
-  .pkg-icon {{ font-size: 2rem; }}
-  .pkg-name {{ font-weight: 600; color: var(--text); flex: 1; }}
-  .pkg-sep {{ color: #444; }}
-  .pkg-arrive {{ color: var(--muted); font-size: 1.8rem; }}
 
   footer {{
     padding: 8px 48px 12px;
@@ -898,8 +851,7 @@ html = f"""<!DOCTYPE html>
 </style>
 </head>
 <body>
-<div class="slide active" id="slide-0">
-  <header>
+<header>
     <div id="date-display">{today_str}</div>
     <div id="clock"></div>
   </header>
@@ -912,49 +864,17 @@ html = f"""<!DOCTYPE html>
     </div>
   </div>
   <footer>Updated {build_ts}</footer>
-</div>
-<div class="slide" id="slide-1">
-  <header>
-    <div class="date-display">{today_str}</div>
-    <div id="clock-2"></div>
-  </header>
-  <div class="delivery-slide">
-{pkg_html_slide}
-  </div>
-  <footer>Updated {build_ts}</footer>
-</div>
 <script>
   (function() {{
-    // Clock — runs on whichever slide is active
     function tick() {{
       var now = new Date();
       var h = now.getHours() % 12 || 12;
       var m = now.getMinutes().toString().padStart(2, '0');
       var ampm = now.getHours() < 12 ? 'AM' : 'PM';
-      var t = h + ':' + m + ' ' + ampm;
-      var c1 = document.getElementById('clock');
-      var c2 = document.getElementById('clock-2');
-      if (c1) c1.textContent = t;
-      if (c2) c2.textContent = t;
+      document.getElementById('clock').textContent = h + ':' + m + ' ' + ampm;
     }}
     tick();
     setInterval(tick, 10000);
-
-    // Slideshow navigation
-    var slides = document.querySelectorAll('.slide');
-    var current = 0;
-    var TOTAL = slides.length;
-
-    function goTo(n) {{
-      slides[current].classList.remove('active');
-      current = (n + TOTAL) % TOTAL;
-      slides[current].classList.add('active');
-    }}
-
-    document.addEventListener('keydown', function(e) {{
-      if (e.key === 'ArrowRight' || e.keyCode === 39) {{ goTo(current + 1); }}
-      else if (e.key === 'ArrowLeft'  || e.keyCode === 37) {{ goTo(current - 1); }}
-    }});
   }})();
 </script>
 </body>
