@@ -463,6 +463,14 @@ main_html = ""
 for i, d in enumerate(dates):
     main_html += day_section_html(day_label(d), grouped[d], i == 0)
 
+total_events = sum(len(grouped[d]) for d in dates)
+if total_events >= 10:
+    cal_density = "density-high"
+elif total_events >= 6:
+    cal_density = "density-mid"
+else:
+    cal_density = ""
+
 wx_html = weather_html(weather_data)
 pkg_html_slide = deliveries_html(deliveries) or '<div class="pkg-panel"><div class="pkg-label">No upcoming deliveries</div></div>'
 
@@ -663,6 +671,24 @@ html = f"""<!DOCTYPE html>
     align-self: center;
     opacity: 0.9;
   }}
+  /* Density scaling — fewer gaps and smaller text when calendar is packed */
+  main.density-mid .day-section {{ gap: 0; margin-bottom: -4px; }}
+  main.density-mid .day-label {{ font-size: 1.0rem; margin-bottom: 4px; }}
+  main.density-mid .ev-title {{ font-size: 1.0rem; }}
+  main.density-mid .today .ev-title {{ font-size: 1.15rem; }}
+  main.density-mid .ev-time {{ font-size: 0.85rem; }}
+  main.density-mid .event-list {{ gap: 4px; }}
+  main.density-mid {{ gap: 14px; }}
+
+  main.density-high .day-section {{ gap: 0; margin-bottom: -6px; }}
+  main.density-high .day-label {{ font-size: 0.85rem; margin-bottom: 2px; }}
+  main.density-high .ev-title {{ font-size: 0.88rem; }}
+  main.density-high .today .ev-title {{ font-size: 1.0rem; }}
+  main.density-high .ev-time {{ font-size: 0.75rem; min-width: 9ch; }}
+  main.density-high .event-list {{ gap: 2px; }}
+  main.density-high .event {{ gap: 14px; }}
+  main.density-high {{ gap: 10px; padding-top: 12px; }}
+
   .no-events {{
     color: var(--muted);
     font-style: italic;
@@ -733,7 +759,7 @@ html = f"""<!DOCTYPE html>
     <div id="clock"></div>
   </header>
   <div class="panels">
-    <main>
+    <main class="{cal_density}">
 {main_html}
     </main>
     <div class="wx-panel">
