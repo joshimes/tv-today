@@ -464,7 +464,7 @@ for i, d in enumerate(dates):
     main_html += day_section_html(day_label(d), grouped[d], i == 0)
 
 wx_html = weather_html(weather_data)
-pkg_html = deliveries_html(deliveries)
+pkg_html_slide = deliveries_html(deliveries) or '<div class="pkg-panel"><div class="pkg-label">No upcoming deliveries</div></div>'
 
 today_str = today.strftime("%A, %B %-d, %Y") if sys.platform != "win32" \
             else today.strftime("%A, %B %d, %Y")
@@ -496,8 +496,6 @@ html = f"""<!DOCTYPE html>
     line-height: 1.4;
     height: 100vh;
     overflow: hidden;
-    display: flex;
-    flex-direction: column;
   }}
   header {{
     padding: 24px 48px 14px;
@@ -508,7 +506,7 @@ html = f"""<!DOCTYPE html>
     flex-shrink: 0;
     gap: 8px;
   }}
-  #date-display {{
+  #date-display, .date-display {{
     font-size: 2rem;
     font-weight: 700;
     color: var(--accent);
@@ -671,32 +669,53 @@ html = f"""<!DOCTYPE html>
     font-size: 1rem;
   }}
 
-  .pkg-panel {{
-    margin-top: 4px;
-    padding-top: 16px;
-    border-top: 1px solid var(--divider);
+  .slide {{
+    display: none;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }}
+  .slide.active {{
+    display: flex;
+  }}
+  .delivery-slide {{
+    flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    justify-content: center;
+    align-items: center;
+    padding: 40px 80px;
+    overflow: hidden;
+  }}
+  .pkg-panel {{
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    width: 100%;
+    max-width: 900px;
   }}
   .pkg-label {{
-    font-size: 0.75rem;
+    font-size: 1rem;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.12em;
     color: var(--muted);
-    margin-bottom: 4px;
+    margin-bottom: 8px;
   }}
   .pkg-row {{
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 1rem;
+    gap: 20px;
+    font-size: 2.4rem;
+    padding: 16px 24px;
+    background: var(--surface);
+    border-radius: 12px;
+    border-left: 6px solid var(--accent);
   }}
-  .pkg-icon {{ font-size: 1.1rem; }}
-  .pkg-name {{ font-weight: 600; color: var(--text); }}
+  .pkg-icon {{ font-size: 2rem; }}
+  .pkg-name {{ font-weight: 600; color: var(--text); flex: 1; }}
   .pkg-sep {{ color: #444; }}
-  .pkg-arrive {{ color: var(--muted); font-size: 0.95rem; }}
+  .pkg-arrive {{ color: var(--muted); font-size: 1.8rem; }}
 
   footer {{
     padding: 8px 48px 12px;
@@ -708,32 +727,63 @@ html = f"""<!DOCTYPE html>
 </style>
 </head>
 <body>
-<header>
-  <div id="date-display">{today_str}</div>
-  <div id="clock"></div>
-</header>
-<div class="panels">
-  <main>
+<div class="slide active" id="slide-0">
+  <header>
+    <div id="date-display">{today_str}</div>
+    <div id="clock"></div>
+  </header>
+  <div class="panels">
+    <main>
 {main_html}
-  </main>
-  <div class="wx-panel">
+    </main>
+    <div class="wx-panel">
 {wx_html}
-{pkg_html}
+    </div>
   </div>
+  <footer>Updated {build_ts}</footer>
 </div>
-<footer>Updated {build_ts}</footer>
+<div class="slide" id="slide-1">
+  <header>
+    <div class="date-display">{today_str}</div>
+    <div id="clock-2"></div>
+  </header>
+  <div class="delivery-slide">
+{pkg_html_slide}
+  </div>
+  <footer>Updated {build_ts}</footer>
+</div>
 <script>
   (function() {{
-    var clock = document.getElementById('clock');
+    // Clock — runs on whichever slide is active
     function tick() {{
       var now = new Date();
       var h = now.getHours() % 12 || 12;
       var m = now.getMinutes().toString().padStart(2, '0');
       var ampm = now.getHours() < 12 ? 'AM' : 'PM';
-      clock.textContent = h + ':' + m + ' ' + ampm;
+      var t = h + ':' + m + ' ' + ampm;
+      var c1 = document.getElementById('clock');
+      var c2 = document.getElementById('clock-2');
+      if (c1) c1.textContent = t;
+      if (c2) c2.textContent = t;
     }}
     tick();
     setInterval(tick, 10000);
+
+    // Slideshow navigation
+    var slides = document.querySelectorAll('.slide');
+    var current = 0;
+    var TOTAL = slides.length;
+
+    function goTo(n) {{
+      slides[current].classList.remove('active');
+      current = (n + TOTAL) % TOTAL;
+      slides[current].classList.add('active');
+    }}
+
+    document.addEventListener('keydown', function(e) {{
+      if (e.key === 'ArrowRight' || e.keyCode === 39) {{ goTo(current + 1); }}
+      else if (e.key === 'ArrowLeft'  || e.keyCode === 37) {{ goTo(current - 1); }}
+    }});
   }})();
 </script>
 </body>
