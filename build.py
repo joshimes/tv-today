@@ -159,7 +159,7 @@ def fetch_weather() -> dict | None:
         f"https://api.open-meteo.com/v1/forecast"
         f"?latitude={WEATHER_LAT}&longitude={WEATHER_LON}"
         f"&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m"
-        f"&hourly=temperature_2m"
+        f"&hourly=temperature_2m,weather_code"
         f"&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max"
         f"&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch"
         f"&timezone=America%2FNew_York&forecast_days=4"
@@ -188,12 +188,16 @@ def weather_html(data: dict | None) -> str:
     icon = WMO_ICON.get(code, "🌡️")
     label = WMO_LABELS.get(code, "Unknown")
 
-    # Build noon-temp lookup from hourly data: "YYYY-MM-DDT12:00" -> temp
+    # Build walk-time lookup from hourly data at 11:00
     hourly = data.get("hourly", {})
-    noon_temps = {}
-    for ts, t in zip(hourly.get("time", []), hourly.get("temperature_2m", [])):
+    walk_data = {}
+    for ts, t, wc in zip(
+        hourly.get("time", []),
+        hourly.get("temperature_2m", []),
+        hourly.get("weather_code", []),
+    ):
         if ts.endswith("T11:00"):
-            noon_temps[ts[:10]] = round(t)
+            walk_data[ts[:10]] = {"temp": round(t), "code": wc}
 
     # Daily rows: today + next 2
     day_rows = ""
@@ -207,8 +211,12 @@ def weather_html(data: dict | None) -> str:
             dlabel = d.strftime("%A")
         hi = round(daily["temperature_2m_max"][i])
         lo = round(daily["temperature_2m_min"][i])
-        noon = noon_temps.get(daily["time"][i])
-        noon_html = f'<span class="wx-noon">walk {noon}°</span>' if noon is not None else ""
+        walk = walk_data.get(daily["time"][i])
+        if walk is not None:
+            wicon = WMO_ICON.get(walk["code"], "")
+            noon_html = f'<span class="wx-noon">{wicon} walk {walk["temp"]}°</span>'
+        else:
+            noon_html = ""
         dc = daily["weather_code"][i]
         pop = daily.get("precipitation_probability_max", [None]*4)[i]
         pop_html = f'<span class="wx-pop">{pop}%</span>' if pop is not None and pop >= 20 else ""
