@@ -236,6 +236,7 @@ def weather_html(data: dict | None) -> str:
 GMAIL_CLIENT_ID     = os.environ.get("GMAIL_CLIENT_ID", "")
 GMAIL_CLIENT_SECRET = os.environ.get("GMAIL_CLIENT_SECRET", "")
 GMAIL_REFRESH_TOKEN = os.environ.get("GMAIL_REFRESH_TOKEN", "")
+AFTERSHIP_API_KEY   = os.environ.get("AFTERSHIP_API_KEY", "")
 
 # Map day names from Amazon emails to offsets from today
 _DAY_NAMES = ["monday","tuesday","wednesday","thursday","friday","saturday","sunday"]
@@ -302,6 +303,120 @@ def _decode_body(payload: dict) -> str:
         if "html" in part.get("mimeType", ""):
             return _part(part)
     return ""
+
+
+_CARRIER_PATTERNS = [
+    ("usps",   r'\b(9[2-4]\d{20}|9[23]\d{18}|94\d{20}|92\d{20}|93\d{20}|9361\d{18}|9400\d{18}|9410\d{18}|9420\d{18}|9470\d{18}|9505\d{18})\b'),
+    ("ups",    r'\b1Z[A-Z0-9]{16}\b'),
+    ("fedex",  r'\b(\d{12}|\d{15}|\d{20}|96\d{20})\b'),
+]
+
+def _detect_carrier(text: str) -> tuple[str, str] | None:
+    """Return (slug, tracking_number) for first carrier pattern match."""
+    for slug, pattern in _CARRIER_PATTERNS:
+        m = re.search(pattern, text)
+        if m:
+            return slug, m.group(0)
+    return None
+
+
+def _aftership_status(slug: str, tracking_number: str) -> dict | None:
+    """Look up tracking status via AfterShip API. Returns dict with status info."""
+    if not AFTERSHIP_API_KEY:
+        return None
+    try:
+        url = f"https://api.aftership.com/v4/trackings/{slug}/{tracking_number}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "aftership-api-key": AFTERSHIP_API_KEY,
+                "Content-Type": "application/json",
+            },
+        )
+        resp = urllib.request.urlopen(req, timeout=10)
+        data = json.loads(resp.read())
+        t = data.get("data", {}).get("tracking", {})
+        return {
+            "status": t.get("tag", ""),           # e.g. InTransit, OutForDelivery, Delivered
+            "status_text": t.get("subtag_message") or t.get("tag", "").replace("_", " "),
+            "expected": t.get("expected_delivery"),
+        }
+    except Exception as e:
+        print(f"  WARNING: AfterShip lookup failed ({slug}/{tracking_number}): {e}", file=sys.stderr)
+        return None
+
+
+_TAG_LABEL = {
+    "Pending":          "Pending",
+    "InfoReceived":     "Info Received",
+    "InTransit":        "In Transit",
+    "OutForDelivery":   "Out for Delivery",
+    "AttemptFail":      "Delivery Attempted",
+    "Delivered":        "Delivered",
+    "AvailableForPickup": "Ready for Pickup",
+    "Exception":        "Exception",
+    "Expired":          "Expired",
+}
+
+def _format_tracking_status(info: dict | None) -> str:
+    if not info:
+        return "Tracking…"
+    tag = info.get("status", "")
+    return _TAG_LABEL.get(tag, info.get("status_text", "Tracking…"))
+
+
+def fetch_manual_trackings() -> list:
+    """Return deliveries from emails Josh sent with tracking numbers."""
+    if not all([GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN]):
+        return []
+    try:
+        token = _gmail_token()
+        cutoff = int((datetime.datetime.now() - datetime.timedelta(days=14)).timestamp())
+        results = _gmail_get(f"messages?q=subject:track+after:{cutoff}&maxResults=20", token)
+        messages = results.get("messages", [])
+
+        seen = set()
+        trackings = []
+
+        for msg_ref in messages:
+            try:
+                full = _gmail_get(f"messages/{msg_ref['id']}?format=full", token)
+                headers = {h["name"]: h["value"] for h in full["payload"]["headers"]}
+                subject = headers.get("Subject", "")
+                body = _decode_body(full["payload"])
+                text = subject + " " + body
+
+                result = _detect_carrier(text)
+                if not result:
+                    continue
+                carrier_slug, tracking_number = result
+                if tracking_number in seen:
+                    continue
+                seen.add(tracking_number)
+
+                info = _aftership_status(carrier_slug, tracking_number)
+                # Skip delivered packages
+                if info and info.get("status") == "Delivered":
+                    continue
+
+                carrier_label = {"usps": "USPS", "ups": "UPS", "fedex": "FedEx"}.get(carrier_slug, carrier_slug.upper())
+                status_label = _format_tracking_status(info)
+
+                trackings.append({
+                    "carrier": carrier_label,
+                    "number": tracking_number,
+                    "status": status_label,
+                    "arrive_date": None,
+                    "arrive_label": None,
+                })
+            except Exception as e:
+                print(f"  WARNING: skipping manual tracking email: {e}", file=sys.stderr)
+                continue
+
+        return trackings
+    except Exception as e:
+        print(f"  WARNING: manual trackings fetch failed: {e}", file=sys.stderr)
+        return []
 
 
 def fetch_deliveries() -> list:
@@ -381,12 +496,20 @@ def deliveries_html(deliveries: list) -> str:
         return ""
     rows = ""
     for d in deliveries:
+        if d.get("arrive_label"):
+            # Amazon shipment: name + arriving day
+            detail = f'Arriving {esc(d["arrive_label"])}'
+            label = esc(d["name"])
+        else:
+            # Manual tracking: carrier + status
+            detail = esc(d["status"])
+            label = esc(d["carrier"])
         rows += f"""
     <div class="pkg-row">
       <span class="pkg-icon">📦</span>
-      <span class="pkg-name">{esc(d['name'])}</span>
+      <span class="pkg-name">{label}</span>
       <span class="pkg-sep">·</span>
-      <span class="pkg-arrive">Arriving {esc(d['arrive_label'])}</span>
+      <span class="pkg-arrive">{detail}</span>
     </div>"""
     return f"""
   <div class="pkg-panel">
@@ -443,7 +566,7 @@ while len(dates) < 3:
 all_events = collect_events(dates[0], dates[-1])
 grouped = group_by_date(all_events, dates)
 weather_data = fetch_weather()
-deliveries = fetch_deliveries()
+deliveries = fetch_deliveries() + fetch_manual_trackings()
 
 build_ts = now_local.strftime("%b %-d, %Y %-I:%M %p %Z") if sys.platform != "win32" \
            else now_local.strftime("%b %d, %Y %I:%M %p %Z").replace(" 0", " ")
